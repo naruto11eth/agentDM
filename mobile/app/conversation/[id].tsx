@@ -1,0 +1,147 @@
+import React, { useCallback, useEffect, useRef } from 'react';
+import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
+import { useLocalSearchParams, Stack } from 'expo-router';
+import { randomUUID } from 'expo-crypto';
+
+import { MessageBubble } from '@/src/components/MessageBubble';
+import { ChatInput } from '@/src/components/ChatInput';
+import { StreamingBubble } from '@/src/components/StreamingBubble';
+import { ConnectionBadge } from '@/src/components/ConnectionBadge';
+import { useStore } from '@/src/store';
+import { wsManager } from '@/src/websocket';
+import type { Message } from '@/src/types';
+
+export default function ChatScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const listRef = useRef<FlashListRef<Message>>(null);
+
+  const messages = useStore((s) => s.messages);
+  const connectionStatus = useStore((s) => s.connectionStatus);
+  const streamingMessageId = useStore((s) => s.streamingMessageId);
+  const loadMessages = useStore((s) => s.loadMessages);
+  const addMessage = useStore((s) => s.addMessage);
+  const setActiveConversation = useStore((s) => s.setActiveConversation);
+  const conversations = useStore((s) => s.conversations);
+
+  const conversation = conversations.find((c) => c.id === id);
+  const title = conversation?.title || 'Chat';
+
+  useEffect(() => {
+    if (!id) return;
+
+    setActiveConversation(id);
+    loadMessages(id);
+
+    // Connect WS if not already connected
+    if (connectionStatus === 'disconnected' && conversation) {
+      const agent = useStore.getState().agents.find((a) => a.id === conversation.agent_id);
+      if (agent) {
+        wsManager.connect(agent.server_url);
+      }
+    }
+
+    return () => {
+      setActiveConversation(null);
+    };
+  }, [id]);
+
+  const handleSend = useCallback((text: string) => {
+    if (!id) return;
+
+    const now = Date.now();
+    const msg: Message = {
+      id: randomUUID(),
+      conversation_id: id,
+      turn_id: null,
+      role: 'user',
+      content: text,
+      status: 'pending',
+      created_at: now,
+      metadata: null,
+    };
+
+    addMessage(msg);
+
+    // Update conversation title from first message
+    if (!conversation?.title) {
+      const titlePreview = text.slice(0, 60);
+      useStore.getState().updateConversationPreview(id, titlePreview);
+      // Also set the title in the conversations state
+      useStore.setState((state) => ({
+        conversations: state.conversations.map((c) =>
+          c.id === id ? { ...c, title: titlePreview } : c
+        ),
+      }));
+    }
+
+    // Send via WebSocket + reconcile ACK race
+    wsManager.sendUserMessage(msg.id, id, text);
+    wsManager.reconcileAck(msg.id);
+  }, [id, conversation, addMessage]);
+
+  const handleChunkSubscribe = useCallback((handler: (content: string) => void) => {
+    return wsManager.onChunk((chunk) => {
+      if (chunk.conversation_id === id) {
+        handler(chunk.content);
+      }
+    });
+  }, [id]);
+
+  const renderItem = useCallback(({ item }: { item: Message }) => {
+    return <MessageBubble message={item} />;
+  }, []);
+
+  const isStreaming = streamingMessageId !== null;
+
+  return (
+    <>
+      <Stack.Screen options={{ title }} />
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
+        <ConnectionBadge status={connectionStatus} />
+        <View style={styles.messagesContainer}>
+          <FlashList
+            ref={listRef}
+            data={messages}
+            renderItem={renderItem}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.listContent}
+            onContentSizeChange={() => {
+              listRef.current?.scrollToEnd({ animated: true });
+            }}
+          />
+        </View>
+
+        {isStreaming && streamingMessageId && (
+          <StreamingBubble
+            key={streamingMessageId}
+            messageId={streamingMessageId}
+            onChunk={handleChunkSubscribe}
+          />
+        )}
+
+        <ChatInput
+          onSend={handleSend}
+          disabled={isStreaming}
+        />
+      </KeyboardAvoidingView>
+    </>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  messagesContainer: {
+    flex: 1,
+  },
+  listContent: {
+    paddingVertical: 8,
+  },
+});
