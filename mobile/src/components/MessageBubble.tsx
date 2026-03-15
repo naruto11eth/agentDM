@@ -1,22 +1,71 @@
-import React, { memo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { memo, useMemo } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Markdown from 'react-native-markdown-display';
 import type { Message } from '../types';
 
 interface Props {
   message: Message;
+  onRetry?: (messageId: string) => void;
 }
 
-function MessageBubbleInner({ message }: Props) {
+const markdownStyles = StyleSheet.create({
+  body: { fontSize: 16, lineHeight: 22, color: '#000000' },
+  code_inline: {
+    backgroundColor: '#D1D1D6',
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    fontFamily: 'SpaceMono',
+    fontSize: 14,
+  },
+  fence: {
+    backgroundColor: '#1E1E1E',
+    borderRadius: 8,
+    padding: 12,
+    marginVertical: 6,
+  },
+  code_block: {
+    fontFamily: 'SpaceMono',
+    fontSize: 13,
+    color: '#D4D4D4',
+    lineHeight: 20,
+  },
+  link: { color: '#007AFF' },
+  blockquote: {
+    borderLeftWidth: 3,
+    borderLeftColor: '#C7C7CC',
+    paddingLeft: 10,
+    marginLeft: 0,
+  },
+  heading1: { fontSize: 22, fontWeight: '700' as const, marginVertical: 6, color: '#000000' },
+  heading2: { fontSize: 19, fontWeight: '600' as const, marginVertical: 5, color: '#000000' },
+  heading3: { fontSize: 17, fontWeight: '600' as const, marginVertical: 4, color: '#000000' },
+  bullet_list: { marginVertical: 4 },
+  ordered_list: { marginVertical: 4 },
+  list_item: { marginVertical: 2 },
+  paragraph: { marginVertical: 2 },
+});
+
+function MessageBubbleInner({ message, onRetry }: Props) {
   const isUser = message.role === 'user';
   const isFailed = message.status === 'failed';
   const isInterrupted = message.status === 'interrupted';
+  const canRetry = isFailed || isInterrupted;
+
+  const content = useMemo(() => {
+    if (isUser) {
+      return <Text style={[styles.text, styles.userText]}>{message.content}</Text>;
+    }
+    return (
+      <Markdown style={markdownStyles}>
+        {message.content}
+      </Markdown>
+    );
+  }, [isUser, message.content]);
 
   return (
     <View style={[styles.container, isUser ? styles.userContainer : styles.assistantContainer]}>
       <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
-        <Text style={[styles.text, isUser ? styles.userText : styles.assistantText]}>
-          {message.content}
-        </Text>
+        {content}
         {isFailed && (
           <Text style={styles.failedLabel}>Failed to send</Text>
         )}
@@ -24,9 +73,16 @@ function MessageBubbleInner({ message }: Props) {
           <Text style={styles.interruptedLabel}>Response interrupted</Text>
         )}
       </View>
-      {message.status === 'pending' && isUser && (
-        <Text style={styles.statusText}>Sending...</Text>
-      )}
+      <View style={styles.footer}>
+        {message.status === 'pending' && isUser && (
+          <Text style={styles.statusText}>Sending...</Text>
+        )}
+        {canRetry && onRetry && (
+          <Pressable onPress={() => onRetry(message.id)} hitSlop={8}>
+            <Text style={styles.retryText}>Tap to retry</Text>
+          </Pressable>
+        )}
+      </View>
     </View>
   );
 }
@@ -69,9 +125,6 @@ const styles = StyleSheet.create({
   userText: {
     color: '#FFFFFF',
   },
-  assistantText: {
-    color: '#000000',
-  },
   failedLabel: {
     fontSize: 12,
     color: '#FF3B30',
@@ -84,10 +137,20 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontStyle: 'italic',
   },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
   statusText: {
     fontSize: 11,
     color: '#8E8E93',
-    marginTop: 2,
     marginRight: 4,
+  },
+  retryText: {
+    fontSize: 12,
+    color: '#FF3B30',
+    fontWeight: '500',
   },
 });
