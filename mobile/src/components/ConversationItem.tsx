@@ -1,10 +1,11 @@
 import React, { memo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Conversation } from '../types';
 
 interface Props {
   conversation: Conversation;
   onPress: (id: string) => void;
+  onDelete?: (id: string) => void;
 }
 
 function formatTime(timestamp: number): string {
@@ -23,14 +24,27 @@ function formatTime(timestamp: number): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function ConversationItemInner({ conversation, onPress }: Props) {
+function ConversationItemInner({ conversation, onPress, onDelete }: Props) {
   const title = conversation.title || 'New Conversation';
   const preview = conversation.last_message_preview || 'No messages yet';
+
+  const handleLongPress = () => {
+    if (!onDelete) return;
+    Alert.alert(
+      'Delete Conversation',
+      `Delete "${title}"? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => onDelete(conversation.id) },
+      ]
+    );
+  };
 
   return (
     <Pressable
       style={({ pressed }) => [styles.container, pressed && styles.pressed]}
       onPress={() => onPress(conversation.id)}
+      onLongPress={handleLongPress}
     >
       <View style={styles.avatar}>
         <Text style={styles.avatarText}>

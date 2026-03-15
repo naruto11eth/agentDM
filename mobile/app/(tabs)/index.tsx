@@ -45,9 +45,13 @@ export default function ConversationsScreen() {
     router.push(`/conversation/${conv.id}`);
   }, [agents, addConversation]);
 
+  const handleDelete = useCallback((id: string) => {
+    useStore.getState().removeConversation(id);
+  }, []);
+
   const renderItem = useCallback(({ item }: { item: Conversation }) => {
-    return <ConversationItem conversation={item} onPress={handlePress} />;
-  }, [handlePress]);
+    return <ConversationItem conversation={item} onPress={handlePress} onDelete={handleDelete} />;
+  }, [handlePress, handleDelete]);
 
   if (conversations.length === 0) {
     return (
