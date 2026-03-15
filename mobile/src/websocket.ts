@@ -73,6 +73,13 @@ class WebSocketManager {
   // --- Connection ---
 
   async connect(url: string): Promise<void> {
+    // Allow ws:// only for localhost/dev, require wss:// otherwise
+    const isLocalhost = url.includes('localhost') || url.includes('127.0.0.1') || url.includes('10.0.2.2');
+    if (!url.startsWith('wss://') && !isLocalhost) {
+      console.warn('AgentDM: Refusing insecure ws:// connection to non-localhost. Use wss://');
+      return;
+    }
+
     this.serverUrl = url;
     this.setStatus('connecting');
 

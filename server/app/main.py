@@ -9,9 +9,12 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import settings
 from .llm_stream import LLMError, stream_llm_response
@@ -81,6 +84,28 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="AgentDM", version="0.1.0", lifespan=lifespan)
 
 
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):  # type: ignore[override]
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        return response
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+
+# Allowed WebSocket origins (empty = allow all, for dev)
+ALLOWED_ORIGINS: set[str] = set()
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -88,6 +113,13 @@ async def health() -> dict[str, str]:
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
+    # Origin validation
+    if ALLOWED_ORIGINS:
+        origin = websocket.headers.get("origin", "")
+        if origin and origin not in ALLOWED_ORIGINS:
+            await websocket.close(code=4003, reason="origin not allowed")
+            return
+
     await websocket.accept()
 
     # Step 1: Authenticate via first message
