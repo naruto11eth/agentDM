@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useRef } from 'react';
-import { KeyboardAvoidingView, Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useLocalSearchParams, Stack } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
+import { KeyboardStickyView } from 'react-native-keyboard-controller';
 
 import { MessageBubble } from '@/src/components/MessageBubble';
 import { ChatInput } from '@/src/components/ChatInput';
 import { StreamingBubble } from '@/src/components/StreamingBubble';
 import { ConnectionBadge } from '@/src/components/ConnectionBadge';
+import { AgentInfoBanner } from '@/src/components/AgentInfoBanner';
 import { useStore } from '@/src/store';
 import { wsManager } from '@/src/websocket';
 import type { Message } from '@/src/types';
@@ -19,6 +21,8 @@ export default function ChatScreen() {
   const messages = useStore((s) => s.messages);
   const connectionStatus = useStore((s) => s.connectionStatus);
   const streamingMessageId = useStore((s) => s.streamingMessageId);
+  const agentTools = useStore((s) => s.agentTools);
+  const agentModel = useStore((s) => s.agentModel);
   const loadMessages = useStore((s) => s.loadMessages);
   const addMessage = useStore((s) => s.addMessage);
   const setActiveConversation = useStore((s) => s.setActiveConversation);
@@ -33,7 +37,6 @@ export default function ChatScreen() {
     setActiveConversation(id);
     loadMessages(id);
 
-    // Connect WS if not already connected
     if (connectionStatus === 'disconnected' && conversation) {
       const agent = useStore.getState().agents.find((a) => a.id === conversation.agent_id);
       if (agent) {
@@ -63,11 +66,9 @@ export default function ChatScreen() {
 
     addMessage(msg);
 
-    // Update conversation title from first message
     if (!conversation?.title) {
       const titlePreview = text.slice(0, 60);
       useStore.getState().updateConversationPreview(id, titlePreview);
-      // Also set the title in the conversations state
       useStore.setState((state) => ({
         conversations: state.conversations.map((c) =>
           c.id === id ? { ...c, title: titlePreview } : c
@@ -75,10 +76,18 @@ export default function ChatScreen() {
       }));
     }
 
-    // Send via WebSocket + reconcile ACK race
     wsManager.sendUserMessage(msg.id, id, text);
     wsManager.reconcileAck(msg.id);
   }, [id, conversation, addMessage]);
+
+  const handleRetry = useCallback((messageId: string) => {
+    if (!id) return;
+    const msg = messages.find((m) => m.id === messageId);
+    if (!msg) return;
+
+    useStore.getState().updateMessageStatus(messageId, 'pending');
+    wsManager.sendUserMessage(msg.id, id, msg.content);
+  }, [id, messages]);
 
   const handleChunkSubscribe = useCallback((handler: (content: string) => void) => {
     return wsManager.onChunk((chunk) => {
@@ -89,20 +98,17 @@ export default function ChatScreen() {
   }, [id]);
 
   const renderItem = useCallback(({ item }: { item: Message }) => {
-    return <MessageBubble message={item} />;
-  }, []);
+    return <MessageBubble message={item} onRetry={handleRetry} />;
+  }, [handleRetry]);
 
   const isStreaming = streamingMessageId !== null;
 
   return (
     <>
       <Stack.Screen options={{ title }} />
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
-      >
+      <View style={styles.container}>
         <ConnectionBadge status={connectionStatus} />
+        <AgentInfoBanner model={agentModel} tools={agentTools} />
         <View style={styles.messagesContainer}>
           <FlashList
             ref={listRef}
@@ -124,11 +130,13 @@ export default function ChatScreen() {
           />
         )}
 
-        <ChatInput
-          onSend={handleSend}
-          disabled={isStreaming}
-        />
-      </KeyboardAvoidingView>
+        <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
+          <ChatInput
+            onSend={handleSend}
+            disabled={isStreaming}
+          />
+        </KeyboardStickyView>
+      </View>
     </>
   );
 }
