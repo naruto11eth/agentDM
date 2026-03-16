@@ -12,7 +12,8 @@ import { ConnectionBadge } from '@/src/components/ConnectionBadge';
 import { AgentInfoBanner } from '@/src/components/AgentInfoBanner';
 import { useStore } from '@/src/store';
 import { wsManager } from '@/src/websocket';
-import type { Message } from '@/src/types';
+import { getAgentApiKey } from '@/app/(tabs)/settings';
+import type { AgentConfig, Message } from '@/src/types';
 
 export default function ChatScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -28,7 +29,11 @@ export default function ChatScreen() {
   const setActiveConversation = useStore((s) => s.setActiveConversation);
   const conversations = useStore((s) => s.conversations);
 
+  const agents = useStore((s) => s.agents);
+
   const conversation = conversations.find((c) => c.id === id);
+  const agent = conversation ? agents.find((a) => a.id === conversation.agent_id) : undefined;
+  const agentName = agent?.name || 'Agent';
   const title = conversation?.title || 'Chat';
 
   useEffect(() => {
@@ -76,9 +81,19 @@ export default function ChatScreen() {
       }));
     }
 
-    wsManager.sendUserMessage(msg.id, id, text);
-    wsManager.reconcileAck(msg.id);
-  }, [id, conversation, addMessage]);
+    // Build agent config with API key from secure store
+    (async () => {
+      const apiKey = agent ? await getAgentApiKey(agent.id) : '';
+      const config: AgentConfig = {
+        provider: agent?.provider ?? 'ollama',
+        model: agent?.model ?? '',
+        api_key: apiKey,
+        base_url: agent?.base_url ?? null,
+      };
+      wsManager.sendUserMessage(msg.id, id, text, config);
+      wsManager.reconcileAck(msg.id);
+    })();
+  }, [id, conversation, agent, addMessage]);
 
   const handleRetry = useCallback((messageId: string) => {
     if (!id) return;
@@ -86,8 +101,17 @@ export default function ChatScreen() {
     if (!msg) return;
 
     useStore.getState().updateMessageStatus(messageId, 'pending');
-    wsManager.sendUserMessage(msg.id, id, msg.content);
-  }, [id, messages]);
+    (async () => {
+      const apiKey = agent ? await getAgentApiKey(agent.id) : '';
+      const config: AgentConfig = {
+        provider: agent?.provider ?? 'ollama',
+        model: agent?.model ?? '',
+        api_key: apiKey,
+        base_url: agent?.base_url ?? null,
+      };
+      wsManager.sendUserMessage(msg.id, id, msg.content, config);
+    })();
+  }, [id, messages, agent]);
 
   const handleChunkSubscribe = useCallback((handler: (content: string) => void) => {
     return wsManager.onChunk((chunk) => {
@@ -98,8 +122,8 @@ export default function ChatScreen() {
   }, [id]);
 
   const renderItem = useCallback(({ item }: { item: Message }) => {
-    return <MessageBubble message={item} onRetry={handleRetry} />;
-  }, [handleRetry]);
+    return <MessageBubble message={item} agentName={agentName} onRetry={handleRetry} />;
+  }, [handleRetry, agentName]);
 
   const isStreaming = streamingMessageId !== null;
 

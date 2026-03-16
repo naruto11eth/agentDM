@@ -5,6 +5,7 @@ import type { Message } from '../types';
 
 interface Props {
   message: Message;
+  agentName?: string;
   onRetry?: (messageId: string) => void;
 }
 
@@ -45,7 +46,7 @@ const markdownStyles = StyleSheet.create({
   paragraph: { marginVertical: 2 },
 });
 
-function MessageBubbleInner({ message, onRetry }: Props) {
+function MessageBubbleInner({ message, agentName, onRetry }: Props) {
   const isUser = message.role === 'user';
   const isFailed = message.status === 'failed';
   const isInterrupted = message.status === 'interrupted';
@@ -62,8 +63,13 @@ function MessageBubbleInner({ message, onRetry }: Props) {
     );
   }, [isUser, message.content]);
 
+  const displayName = isUser ? 'You' : (agentName || 'Agent');
+
   return (
     <View style={[styles.container, isUser ? styles.userContainer : styles.assistantContainer]}>
+      <Text style={[styles.senderName, isUser ? styles.senderNameRight : styles.senderNameLeft]}>
+        {displayName}
+      </Text>
       <View style={[styles.bubble, isUser ? styles.userBubble : styles.assistantBubble]}>
         {content}
         {isFailed && (
@@ -103,6 +109,20 @@ const styles = StyleSheet.create({
   },
   assistantContainer: {
     alignItems: 'flex-start',
+  },
+  senderName: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 2,
+    marginHorizontal: 4,
+  },
+  senderNameLeft: {
+    color: '#8E8E93',
+    alignSelf: 'flex-start',
+  },
+  senderNameRight: {
+    color: '#8E8E93',
+    alignSelf: 'flex-end',
   },
   bubble: {
     maxWidth: '80%',
