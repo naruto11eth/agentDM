@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { ConversationItem } from '@/src/components/ConversationItem';
 import { runMigrations } from '@/src/db';
+import { seedDemoData } from '@/src/seed';
 import { useStore } from '@/src/store';
 import type { Conversation } from '@/src/types';
 
@@ -17,6 +18,7 @@ export default function ConversationsScreen() {
 
   useEffect(() => {
     runMigrations();
+    seedDemoData();
     loadAgents();
     loadConversations();
   }, []);
@@ -50,8 +52,10 @@ export default function ConversationsScreen() {
   }, []);
 
   const renderItem = useCallback(({ item }: { item: Conversation }) => {
-    return <ConversationItem conversation={item} onPress={handlePress} onDelete={handleDelete} />;
-  }, [handlePress, handleDelete]);
+    const agent = agents.find((a) => a.id === item.agent_id);
+    const name = agent?.name || 'Agent';
+    return <ConversationItem conversation={item} agentName={name} provider={agent?.provider} onPress={handlePress} onDelete={handleDelete} />;
+  }, [handlePress, handleDelete, agents]);
 
   if (conversations.length === 0) {
     return (

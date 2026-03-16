@@ -1,9 +1,25 @@
 import React, { memo } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { Conversation } from '../types';
+import type { Conversation, LLMProvider } from '../types';
+
+const PROVIDER_COLORS: Record<LLMProvider, string> = {
+  anthropic: '#D97706',
+  openai: '#10A37F',
+  ollama: '#6366F1',
+  custom: '#8B5CF6',
+};
+
+const PROVIDER_EMOJI: Record<LLMProvider, string> = {
+  anthropic: '✦',
+  openai: '◆',
+  ollama: '⬡',
+  custom: '◈',
+};
 
 interface Props {
   conversation: Conversation;
+  agentName: string;
+  provider?: LLMProvider;
   onPress: (id: string) => void;
   onDelete?: (id: string) => void;
 }
@@ -24,8 +40,9 @@ function formatTime(timestamp: number): string {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-function ConversationItemInner({ conversation, onPress, onDelete }: Props) {
-  const title = conversation.title || 'New Conversation';
+function ConversationItemInner({ conversation, agentName, provider, onPress, onDelete }: Props) {
+  const title = agentName;
+  const subtitle = conversation.title || null;
   const preview = conversation.last_message_preview || 'No messages yet';
 
   const handleLongPress = () => {
@@ -45,10 +62,11 @@ function ConversationItemInner({ conversation, onPress, onDelete }: Props) {
       style={({ pressed }) => [styles.container, pressed && styles.pressed]}
       onPress={() => onPress(conversation.id)}
       onLongPress={handleLongPress}
+      delayLongPress={400}
     >
-      <View style={styles.avatar}>
+      <View style={[styles.avatar, { backgroundColor: PROVIDER_COLORS[provider || 'custom'] }]}>
         <Text style={styles.avatarText}>
-          {title.charAt(0).toUpperCase()}
+          {PROVIDER_EMOJI[provider || 'custom']}
         </Text>
       </View>
       <View style={styles.content}>
@@ -56,8 +74,20 @@ function ConversationItemInner({ conversation, onPress, onDelete }: Props) {
           <Text style={styles.title} numberOfLines={1}>{title}</Text>
           <Text style={styles.time}>{formatTime(conversation.updated_at)}</Text>
         </View>
-        <Text style={styles.preview} numberOfLines={2}>{preview}</Text>
+        {subtitle && (
+          <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text>
+        )}
+        <Text style={styles.preview} numberOfLines={1}>{preview}</Text>
       </View>
+      {onDelete && (
+        <Pressable
+          onPress={() => handleLongPress()}
+          hitSlop={8}
+          style={styles.deleteButton}
+        >
+          <Text style={styles.deleteIcon}>×</Text>
+        </Pressable>
+      )}
     </Pressable>
   );
 }
@@ -115,9 +145,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#8E8E93',
   },
+  subtitle: {
+    fontSize: 13,
+    color: '#3C3C43',
+    marginBottom: 2,
+  },
   preview: {
-    fontSize: 14,
+    fontSize: 13,
     color: '#8E8E93',
     lineHeight: 18,
+  },
+  deleteButton: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingLeft: 8,
+  },
+  deleteIcon: {
+    fontSize: 22,
+    color: '#C7C7CC',
+    fontWeight: '300',
   },
 });
