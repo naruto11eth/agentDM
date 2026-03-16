@@ -38,6 +38,7 @@ export interface MessageSend {
   id: string;
   conversation_id: string;
   content: string;
+  agent_config: AgentConfig;
 }
 
 export interface MessageRetry {
@@ -189,11 +190,25 @@ export interface Conversation {
   last_message_preview: string | null;
 }
 
+export type LLMProvider = 'anthropic' | 'openai' | 'ollama' | 'custom';
+
 export interface Agent {
   id: string;
   name: string;
   server_url: string;
+  provider: LLMProvider;
+  model: string;
+  base_url: string | null;
   created_at: number;
+}
+
+// Sent with each message so the server knows which provider to use
+// API keys travel per-request — server never stores them
+export interface AgentConfig {
+  provider: LLMProvider;
+  model: string;
+  api_key: string;
+  base_url: string | null;
 }
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'authenticating' | 'connected' | 'reconnecting';

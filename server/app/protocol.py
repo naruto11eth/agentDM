@@ -13,11 +13,19 @@ class AuthMessage(BaseModel):
     version: Literal[1]
 
 
+class AgentConfig(BaseModel):
+    provider: Literal["anthropic", "openai", "ollama", "custom"]
+    model: str
+    api_key: str = ""
+    base_url: str | None = None
+
+
 class MessageSend(BaseModel):
     type: Literal["message:send"]
     id: str = Field(pattern=r"^[a-f0-9\-]{36}$")
     conversation_id: str = Field(pattern=r"^[a-f0-9\-]{36}$")
     content: str = Field(max_length=4096)
+    agent_config: AgentConfig | None = None
 
 
 class MessageRetry(BaseModel):

@@ -21,6 +21,9 @@ const MIGRATIONS = [
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     server_url TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'ollama',
+    model TEXT NOT NULL DEFAULT '',
+    base_url TEXT,
     created_at INTEGER NOT NULL
   );
 
@@ -86,8 +89,8 @@ export function getAgent(id: string): Agent | null {
 
 export function insertAgent(agent: Agent): void {
   getDb().runSync(
-    'INSERT INTO agents (id, name, server_url, created_at) VALUES (?, ?, ?, ?)',
-    [agent.id, agent.name, agent.server_url, agent.created_at]
+    'INSERT INTO agents (id, name, server_url, provider, model, base_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [agent.id, agent.name, agent.server_url, agent.provider, agent.model, agent.base_url, agent.created_at]
   );
 }
 

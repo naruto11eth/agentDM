@@ -5,6 +5,7 @@ import { CONFIG } from './config';
 import * as db from './db';
 import { useStore } from './store';
 import type {
+  AgentConfig,
   ClientMessage,
   ConnectionStatus,
   ServerMessage,
@@ -261,12 +262,13 @@ class WebSocketManager {
     }
   }
 
-  sendUserMessage(id: string, conversationId: string, content: string): void {
+  sendUserMessage(id: string, conversationId: string, content: string, agentConfig: AgentConfig): void {
     const msg: ClientMessage = {
       type: 'message:send',
       id,
       conversation_id: conversationId,
       content,
+      agent_config: agentConfig,
     };
 
     if (this.queueState === 'online' && this.ws?.readyState === WebSocket.OPEN) {
