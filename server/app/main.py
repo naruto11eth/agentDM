@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .config import settings
-from .llm_stream import LLMError, stream_llm_response
+from .llm_stream import LLMConfig, LLMError, stream_llm_response
 from .mcp_manager import MCPSessionManager
 from .models import CREATE_TABLES_SQL
 from .protocol import (
@@ -260,6 +260,10 @@ async def _handle_message(websocket: WebSocket, msg: MessageSend | MessageRetry)
             # ACK
             await websocket.send_json(AckResponse(message_id=msg.id).model_dump())
 
+            # Build LLM config from per-message agent_config (or fall back to global settings)
+            agent_cfg = msg.agent_config if isinstance(msg, MessageSend) and msg.agent_config else None
+            llm_config = LLMConfig.from_dict(agent_cfg.model_dump() if agent_cfg else None)
+
             # Load context for LLM
             async with async_session_factory() as ctx_session:
                 context_messages = await queries.get_recent_messages(ctx_session, conversation_id)
@@ -267,7 +271,7 @@ async def _handle_message(websocket: WebSocket, msg: MessageSend | MessageRetry)
             # Stream LLM response
             accumulated: list[str] = []
             try:
-                async for chunk in stream_llm_response(context_messages, user_content):
+                async for chunk in stream_llm_response(context_messages, user_content, llm_config):
                     accumulated.append(chunk)
                     await websocket.send_json(
                         StreamChunkResponse(
@@ -292,7 +296,7 @@ async def _handle_message(websocket: WebSocket, msg: MessageSend | MessageRetry)
                     role="assistant",
                     content=full_content,
                     status="complete",
-                    metadata={"model": _get_model_name()},
+                    metadata={"model": llm_config.model, "provider": llm_config.provider},
                 )
                 await save_session.commit()
 
@@ -307,7 +311,9 @@ async def _handle_message(websocket: WebSocket, msg: MessageSend | MessageRetry)
 
     except WebSocketDisconnect:
         raise
-    except Exception:
+    except Exception as exc:
+        import traceback
+        traceback.print_exc()
         logger.exception("Error handling message %s", msg.id)
         try:
             await websocket.send_json(
@@ -317,13 +323,3 @@ async def _handle_message(websocket: WebSocket, msg: MessageSend | MessageRetry)
             pass
 
 
-def _get_model_name() -> str:
-    match settings.llm_provider:
-        case "anthropic":
-            return settings.anthropic_model
-        case "openai":
-            return settings.openai_model
-        case "ollama":
-            return settings.ollama_model
-        case _:
-            return settings.llm_provider

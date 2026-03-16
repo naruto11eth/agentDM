@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 
 from .config import settings
 from .models import Message
@@ -10,23 +11,61 @@ logger = logging.getLogger(__name__)
 
 
 class LLMError(Exception):
-    """Base class for LLM provider errors."""
-
     def __init__(self, code: str, detail: str) -> None:
         self.code = code
         self.detail = detail
         super().__init__(detail)
 
 
-def _messages_to_context(messages: list[Message]) -> list[dict[str, str]]:
-    """Convert DB messages to LLM context format."""
+@dataclass
+class LLMConfig:
+    """Per-request LLM configuration. Sent by the mobile client with each message."""
+    provider: str
+    model: str
+    api_key: str = ""
+    base_url: str | None = None
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> "LLMConfig":
+        if data:
+            return cls(
+                provider=data.get("provider", settings.llm_provider),
+                model=data.get("model", ""),
+                api_key=data.get("api_key", ""),
+                base_url=data.get("base_url"),
+            )
+        # Fallback to global settings
+        return cls(
+            provider=settings.llm_provider,
+            model=_get_default_model(),
+            api_key=_get_default_key(),
+            base_url=settings.ollama_base_url if settings.llm_provider == "ollama" else None,
+        )
+
+
+def _get_default_model() -> str:
+    match settings.llm_provider:
+        case "anthropic": return settings.anthropic_model
+        case "openai": return settings.openai_model
+        case "ollama": return settings.ollama_model
+        case _: return ""
+
+
+def _get_default_key() -> str:
+    match settings.llm_provider:
+        case "anthropic": return settings.anthropic_api_key
+        case "openai": return settings.openai_api_key
+        case _: return ""
+
+
+def _messages_to_context(messages: list[Message], max_tokens: int | None = None) -> list[dict[str, str]]:
     context: list[dict[str, str]] = []
     token_count = 0
+    limit = max_tokens or settings.context_max_tokens
 
     for msg in messages:
-        # Rough token estimate: 1 token ≈ 4 chars
         estimated_tokens = len(msg.content) // 4
-        if token_count + estimated_tokens > settings.context_max_tokens:
+        if token_count + estimated_tokens > limit:
             break
         context.append({"role": msg.role, "content": msg.content})
         token_count += estimated_tokens
@@ -34,14 +73,12 @@ def _messages_to_context(messages: list[Message]) -> list[dict[str, str]]:
     return context
 
 
-async def stream_anthropic(messages: list[dict[str, str]]) -> AsyncGenerator[str, None]:
-    """Stream from Anthropic Claude API."""
+async def stream_anthropic(messages: list[dict[str, str]], config: LLMConfig) -> AsyncGenerator[str, None]:
     try:
         import anthropic
 
-        client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
+        client = anthropic.AsyncAnthropic(api_key=config.api_key)
 
-        # Separate system message if present
         system_msg = None
         chat_messages = []
         for msg in messages:
@@ -51,7 +88,7 @@ async def stream_anthropic(messages: list[dict[str, str]]) -> AsyncGenerator[str
                 chat_messages.append(msg)
 
         kwargs: dict = {
-            "model": settings.anthropic_model,
+            "model": config.model,
             "max_tokens": 4096,
             "messages": chat_messages,
         }
@@ -64,19 +101,24 @@ async def stream_anthropic(messages: list[dict[str, str]]) -> AsyncGenerator[str
 
     except anthropic.RateLimitError:
         raise LLMError("llm_rate_limit", "Anthropic rate limit exceeded")
+    except anthropic.AuthenticationError:
+        raise LLMError("auth_failed", "Invalid Anthropic API key")
     except anthropic.APIError as e:
-        raise LLMError("llm_error", f"Anthropic API error: {e.message}")
+        raise LLMError("llm_error", f"Anthropic error: {e.message}")
 
 
-async def stream_openai(messages: list[dict[str, str]]) -> AsyncGenerator[str, None]:
-    """Stream from OpenAI API."""
+async def stream_openai(messages: list[dict[str, str]], config: LLMConfig) -> AsyncGenerator[str, None]:
     try:
         from openai import AsyncOpenAI
 
-        client = AsyncOpenAI(api_key=settings.openai_api_key)
+        kwargs: dict = {"api_key": config.api_key}
+        if config.base_url:
+            kwargs["base_url"] = config.base_url
+
+        client = AsyncOpenAI(**kwargs)
 
         response = await client.chat.completions.create(
-            model=settings.openai_model,
+            model=config.model,
             messages=messages,  # type: ignore[arg-type]
             max_tokens=4096,
             stream=True,
@@ -91,26 +133,37 @@ async def stream_openai(messages: list[dict[str, str]]) -> AsyncGenerator[str, N
         error_msg = str(e)
         if "rate_limit" in error_msg.lower():
             raise LLMError("llm_rate_limit", "OpenAI rate limit exceeded")
+        if "authentication" in error_msg.lower() or "api key" in error_msg.lower():
+            raise LLMError("auth_failed", "Invalid OpenAI API key")
         raise LLMError("llm_error", f"OpenAI error: {error_msg}")
 
 
-async def stream_ollama(messages: list[dict[str, str]]) -> AsyncGenerator[str, None]:
-    """Stream from local Ollama instance."""
+async def stream_ollama(messages: list[dict[str, str]], config: LLMConfig) -> AsyncGenerator[str, None]:
     try:
         from ollama import AsyncClient
 
-        client = AsyncClient(host=settings.ollama_base_url)
+        host = config.base_url or settings.ollama_base_url
+        client = AsyncClient(host=host)
 
         response = await client.chat(
-            model=settings.ollama_model,
+            model=config.model,
             messages=messages,  # type: ignore[arg-type]
             stream=True,
+            think=False,
         )
 
         async for chunk in response:
-            content = chunk.get("message", {}).get("content", "")
+            if not chunk.message:
+                continue
+            content = chunk.message.content or ""
+            # Some models (qwen3.5) emit "thinking" tokens before content
+            thinking = getattr(chunk.message, "thinking", None) or ""
             if content:
                 yield content
+            elif thinking and not content:
+                # Skip thinking tokens — don't yield them to the user
+                # but keep consuming so we eventually get content
+                continue
 
     except ConnectionError:
         raise LLMError("mcp_unreachable", "Cannot connect to Ollama — is it running?")
@@ -121,26 +174,23 @@ async def stream_ollama(messages: list[dict[str, str]]) -> AsyncGenerator[str, N
 async def stream_llm_response(
     context_messages: list[Message],
     user_content: str,
+    config: LLMConfig,
 ) -> AsyncGenerator[str, None]:
-    """Stream LLM response using the configured provider.
-
-    Builds context from conversation history and the new user message,
-    then delegates to the appropriate provider.
-    """
+    """Stream LLM response using per-request provider config."""
     messages = _messages_to_context(context_messages)
     messages.append({"role": "user", "content": user_content})
 
-    provider = settings.llm_provider.lower()
+    provider = config.provider.lower()
 
     match provider:
         case "anthropic":
-            async for chunk in stream_anthropic(messages):
+            async for chunk in stream_anthropic(messages, config):
                 yield chunk
-        case "openai":
-            async for chunk in stream_openai(messages):
+        case "openai" | "custom":
+            async for chunk in stream_openai(messages, config):
                 yield chunk
         case "ollama":
-            async for chunk in stream_ollama(messages):
+            async for chunk in stream_ollama(messages, config):
                 yield chunk
         case _:
-            raise LLMError("internal_error", f"Unknown LLM provider: {provider}")
+            raise LLMError("internal_error", f"Unknown provider: {provider}")
